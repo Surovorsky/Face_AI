@@ -1,0 +1,190 @@
+name: Face AI - Windows Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "**.py"
+      - "**/requirements.txt"
+      - ".github/workflows/build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+
+      - name: Show project structure
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse -File |
+            Select-Object FullName
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+
+          if (Test-Path "requirements.txt") {
+            python -m pip install -r requirements.txt
+          } else {
+            python -m pip install `
+              PySide6 `
+              "numpy<2" `
+              "mediapipe==0.10.21" `
+              "opencv-contrib-python==4.11.0.86" `
+              Pillow `
+              pillow-heif `
+              scipy `
+              scikit-image `
+              reportlab `
+              sqlalchemy `
+              onnxruntime
+          }
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Dependency installation failed"
+          }
+
+          python -m pip install pyinstaller
+
+      - name: Find application entry point
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "main.py",
+            "app.py",
+            "face_ai.py",
+            "Face_AI.py",
+            "src/main.py",
+            "src/app.py"
+          )
+
+          $entry = $null
+
+          foreach ($candidate in $candidates) {
+            if (Test-Path $candidate) {
+              $entry = $candidate
+              break
+            }
+          }
+
+          if (!$entry) {
+            throw "Application entry point not found"
+          }
+
+          Write-Host "Entry point: $entry"
+
+          "ENTRY_POINT=$entry" |
+            Out-File -FilePath $env:GITHUB_ENV `
+            -Encoding utf8 -Append
+
+      - name: Check source code
+        shell: pwsh
+        run: |
+          python -m compileall -q .
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Python syntax check failed"
+          }
+
+      - name: Build executable
+        shell: pwsh
+        run: |
+          $params = @(
+            "--noconfirm",
+            "--clean",
+            "--onedir",
+            "--windowed",
+            "--name", "Face_AI"
+          )
+
+          $directories = @(
+            "models",
+            "assets",
+            "resources",
+            "translations",
+            "palettes"
+          )
+
+          foreach ($folder in $directories) {
+            if (Test-Path $folder) {
+              $params += "--add-data"
+              $params += "$folder;$folder"
+            }
+          }
+
+          $packages = @(
+            "mediapipe",
+            "onnxruntime",
+            "pillow_heif"
+          )
+
+          foreach ($package in $packages) {
+
+            python -c "import importlib.util,sys; sys.exit(0 if importlib.util.find_spec('$package') else 1)"
+
+            if ($LASTEXITCODE -eq 0) {
+              $params += "--collect-all"
+              $params += $package
+            }
+          }
+
+          if (Test-Path "assets/icon.ico") {
+            $params += "--icon"
+            $params += "assets/icon.ico"
+          }
+
+          $params += $env:ENTRY_POINT
+
+          python -m PyInstaller @params
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "PyInstaller build failed"
+          }
+
+          if (!(Test-Path "dist/Face_AI/Face_AI.exe")) {
+            throw "Executable was not created"
+          }
+
+      - name: Create build information
+        shell: pwsh
+        run: |
+          @"
+          FACE AI
+          Windows x64 Portable Build
+
+          Build: $env:GITHUB_RUN_NUMBER
+          Commit: $env:GITHUB_SHA
+
+          Extract the complete archive.
+          Run Face_AI.exe.
+          Keep the _internal directory.
+          "@ | Set-Content `
+            "dist/Face_AI/README.txt" `
+            -Encoding UTF8
+
+      - name: Upload portable application
+        uses: actions/upload-artifact@v4
+        with:
+          name: Face_AI_Windows_x64_Portable
+          path: dist/Face_AI/
+          retention-days: 30
+          if-no-files-found: error

@@ -1,0 +1,14 @@
+# PyTorch ставь по инструкции с pytorch.org под свою CUDA (RTX 4050 -> cu12x), а не через pip по умолчанию
+torch
+torchvision
+ultralytics            # детектор YOLO-face + ByteTrack
+mediapipe>=0.10        # 478 landmarks (выравнивание, фенотипы)
+opencv-python
+numpy
+pillow
+scikit-learn
+tqdm
+onnx
+onnxruntime-gpu        # или onnxruntime, если без GPU
+cryptography           # шифрование базы эмбеддингов
+pytest

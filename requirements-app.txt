@@ -1,0 +1,12 @@
+# Minimum for the desktop app (no PyTorch / ultralytics / mediapipe needed), about 170 MB
+numpy
+onnxruntime
+opencv-python-headless
+pillow
+cryptography
+customtkinter
+tkinterdnd2
+# Optional (uncomment, then run FaceAI.bat again):
+# onnxruntime-directml   # GPU on any Windows video card (use INSTEAD of onnxruntime)
+# onnxruntime-gpu        # NVIDIA GPU (use INSTEAD of onnxruntime)
+# pillow-heif            # iPhone photos (.heic)

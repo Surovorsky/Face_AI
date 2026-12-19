@@ -1,86 +1,113 @@
-name: Face AI - Windows Build
+name: Face AI 2.0 - Windows x64 Build
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
+    paths:
+      - "face_ai_v2.py"
+      - ".github/workflows/build.yml"
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build Windows x64
+    name: Build Face_AI_2.0 Portable (RTX DirectML + CPU)
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Python
+      - name: Setup Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           architecture: "x64"
 
-      - name: Install dependencies
+      - name: Check face_ai_v2.py
+        shell: pwsh
+        run: |
+          if (!(Test-Path "face_ai_v2.py")) {
+            throw "face_ai_v2.py not found in repository root!"
+          }
+
+      - name: Export YOLOv8n ONNX in isolated venv
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "models" | Out-Null
+          if (!(Test-Path "models/yolov8n.onnx")) {
+            python -m venv .yolo_env
+            .\.yolo_env\Scripts\python.exe -m pip install --upgrade pip
+            .\.yolo_env\Scripts\python.exe -m pip install ultralytics onnx
+            .\.yolo_env\Scripts\python.exe -c "from ultralytics import YOLO; YOLO('yolov8n.pt').export(format='onnx', imgsz=640, simplify=False)"
+            if (Test-Path "yolov8n.onnx") {
+              Move-Item -Force "yolov8n.onnx" "models/yolov8n.onnx"
+            }
+            Remove-Item -Recurse -Force .yolo_env, yolov8n.pt -ErrorAction SilentlyContinue
+          }
+
+      - name: Install Face_AI 2.0 dependencies
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          if (Test-Path "requirements-app.txt") {
-            python -m pip install -r requirements-app.txt
-            "APP_DEPS_OK=yes" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          } else {
-            python -m pip install -r requirements.txt
-          }
+          python -m pip install `
+            PySide6 `
+            "numpy<2" `
+            "mediapipe==0.10.21" `
+            "opencv-contrib-python==4.11.0.86" `
+            Pillow `
+            pillow-heif `
+            scipy `
+            reportlab `
+            onnxruntime-directml `
+            pyinstaller
 
-      - name: Install PyInstaller
-        run: python -m pip install pyinstaller
-
-      - name: Check syntax
-        run: python -m compileall -q .
-
-      - name: Pick entry point
+      - name: Syntax check
         shell: pwsh
         run: |
-          if (Test-Path "app_gui.py") { $ep = "app_gui.py" }
-          elseif (Test-Path "app.py") { $ep = "app.py" }
-          else { throw "No entry point found" }
-          Write-Host "Entry point: $ep"
-          "ENTRY_POINT=$ep" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          python -m py_compile face_ai_v2.py
 
-      - name: Build exe
+      - name: Build Face_AI_2.0.exe
         shell: pwsh
         run: |
-          $args = @(
-            "--noconfirm", "--clean",
+          $argsList = @(
+            "--noconfirm",
+            "--clean",
             "--onedir",
             "--windowed",
-            "--name", "Face_AI"
+            "--name", "Face_AI_2.0",
+            "--collect-all", "mediapipe",
+            "--collect-all", "onnxruntime",
+            "--collect-all", "pillow_heif",
+            "--hidden-import", "scipy.spatial._qhull",
+            "--exclude-module", "torch",
+            "--exclude-module", "torchvision",
+            "--exclude-module", "ultralytics",
+            "--exclude-module", "matplotlib",
+            "--exclude-module", "tkinter"
           )
-          if (Test-Path "models") {
-            $args += "--add-data", "models;models"
-          }
-          if (Test-Path "assets") {
-            $args += "--add-data", "assets;assets"
-          }
-          $packages = @("mediapipe", "onnxruntime", "pillow_heif", "PySide6", "numpy")
-          foreach ($p in $packages) {
-            python -c "import importlib.util,sys; sys.exit(0 if importlib.util.find_spec('$p') else 1)"
-            if ($LASTEXITCODE -eq 0) {
-              $args += "--collect-all", $p
-            }
-          }
-          $args += $env:ENTRY_POINT
-          python -m PyInstaller @args
-          if (!(Test-Path "dist/Face_AI/Face_AI.exe")) {
-            throw "Face_AI.exe not found"
+
+          if (Test-Path "models/yolov8n.onnx") {
+            $argsList += "--add-data"
+            $argsList += "models;models"
           }
 
-      - name: Upload artifact
+          $argsList += "face_ai_v2.py"
+          python -m PyInstaller @argsList
+
+          if (!(Test-Path "dist/Face_AI_2.0/Face_AI_2.0.exe")) {
+            throw "Face_AI_2.0.exe was not created!"
+          }
+
+      - name: Upload Portable ZIP Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Face_AI_Windows_x64_Portable
-          path: dist/Face_AI/
+          name: Face_AI_2.0_Windows_x64_Portable
+          path: dist/Face_AI_2.0/
           retention-days: 30
+          if-no-files-found: error
